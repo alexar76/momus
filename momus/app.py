@@ -403,9 +403,9 @@ def build_app(runtime: MomusRuntime | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail=f"unknown target; known: {runtime.target_names()}")
             try:
                 report = await runtime.run_scan([target], only_probes=body.probes)
-            except PermissionError as exc:
+            except PermissionError:
                 # The self-attack switch is off: a clear refusal, not a 500.
-                raise HTTPException(status_code=403, detail=str(exc)) from None
+                raise HTTPException(status_code=403, detail="self-attack scans are disabled") from None
             from momus.capabilities import _report_summary
             return _report_summary(report)
 
@@ -432,8 +432,8 @@ def build_app(runtime: MomusRuntime | None = None) -> FastAPI:
                                     detail=f"unknown target; known: {runtime.target_names()}")
             try:
                 report = await runtime.scanner.scan([tgt], only_probes=[body.probe])
-            except PermissionError as exc:
-                raise HTTPException(status_code=403, detail=str(exc)) from None
+            except PermissionError:
+                raise HTTPException(status_code=403, detail="self-attack scans are disabled") from None
 
             ran = [f for f in report.findings if str(getattr(f, "probe", "")) == body.probe]
             reproduced = any(str(getattr(f, "outcome", "")) == "finding" for f in ran)
@@ -572,9 +572,9 @@ def build_app(runtime: MomusRuntime | None = None) -> FastAPI:
                 suspicion = validate_report(
                     body or {}, first_party_targets=tuple(runtime.target_names()))
             except ReportRefused as exc:
-                # 422 with the reason: a reporter that cannot see why it was refused will either
-                # give up or retry the same broken payload forever.
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                # Stable refusal codes only — never raw exception text to the caller.
+                code = getattr(exc, "code", None) or type(exc).__name__
+                raise HTTPException(status_code=422, detail=f"report refused: {code}") from None
             return runtime.submit_warden_report(suspicion)
 
         @app.post("/skopos/report", response_model=None)
@@ -606,8 +606,8 @@ def build_app(runtime: MomusRuntime | None = None) -> FastAPI:
                 # MomusRuntime.import_skopos_report.
                 return runtime.import_skopos_report(
                     body or {}, include_info=bool((body or {}).get("include_info")))
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except ValueError:
+                raise HTTPException(status_code=422, detail="invalid skopos report payload") from None
 
         @app.get("/warden/reports")
         async def warden_reports(request: Request, limit: int = 50) -> dict[str, Any]:
