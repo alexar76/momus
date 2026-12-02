@@ -671,8 +671,8 @@ def _scan_handler(runtime: MomusRuntime, *, external: bool):
                         "targets": runtime.target_names()}
         try:
             report = await runtime.run_scan([target], only_probes=only)
-        except PermissionError as exc:
-            return {"error": "self_attack_disabled", "detail": str(exc)}
+        except PermissionError:
+            return {"error": "self_attack_disabled", "detail": "self-attack scans are disabled"}
         return _report_summary(report)
     return handler
 

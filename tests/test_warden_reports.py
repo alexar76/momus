@@ -166,10 +166,16 @@ def test_intake_is_public_but_the_triage_queue_is_operator_only(monkeypatch, tmp
     assert authed.status_code == 200 and authed.json()["leads"]
 
 
-def test_a_refused_report_says_why(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("fields", "code"), [
+    ({"identity": "nope"}, "invalid_identity"),
+    ({"identity": "modelmarket.dev"}, "disallowed_identity"),
+    ({"reason": "short"}, "invalid_reason"),
+])
+def test_a_refused_report_says_why(monkeypatch, tmp_path, fields, code):
     """422 with the reason. A reporter that cannot see the cause retries the same broken payload."""
-    r = _client(monkeypatch, tmp_path).post("/warden/report", json=_payload(identity="nope"))
-    assert r.status_code == 422 and "identity" in r.json()["detail"]
+    r = _client(monkeypatch, tmp_path).post("/warden/report", json=_payload(**fields))
+    assert r.status_code == 422
+    assert r.json()["detail"] == f"report refused: {code}"
 
 
 def test_an_accepted_report_lands_in_the_triage_queue(monkeypatch, tmp_path):

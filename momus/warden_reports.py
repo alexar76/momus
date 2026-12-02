@@ -49,7 +49,11 @@ MAX_TOOLS = 40
 
 
 class ReportRefused(ValueError):
-    """The report was not accepted. The reason is returned to the reporter, never silently dropped."""
+    """Keep the internal diagnostic separate from the public refusal code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -151,6 +155,7 @@ def validate(payload: dict[str, Any], *, first_party_targets: tuple[str, ...] = 
     identity = str(payload.get("identity") or payload.get("server") or "").strip().lower()
     if not _IDENT.match(identity):
         raise ReportRefused(
+            "invalid_identity",
             "`identity` must be a server name or hostname (5-120 chars, letters/digits/.:_-); "
             "a URL, a sentence or a payload is refused")
     # Reject first-party immediately, using the SAME guard the feed uses: a report about our own
@@ -159,14 +164,15 @@ def validate(payload: dict[str, Any], *, first_party_targets: tuple[str, ...] = 
         check_pattern(identity)
     except PatternRefused as exc:
         raise ReportRefused(
+            "disallowed_identity",
             f"{exc} — if you believe one of OUR components is broken, that is a bug report for the "
             "remediation loop, not a threat report") from exc
     if identity in {t.lower() for t in first_party_targets}:
-        raise ReportRefused(f"{identity!r} is an operator-registered first-party target")
+        raise ReportRefused("disallowed_identity", f"{identity!r} is an operator-registered first-party target")
 
     reason = _scrub(payload.get("reason") or payload.get("why") or "", 300)
     if len(reason) < 8:
-        raise ReportRefused("`reason` must say what was observed (at least 8 characters)")
+        raise ReportRefused("invalid_reason", "`reason` must say what was observed (at least 8 characters)")
 
     tools = [_scrub(t, 120) for t in (payload.get("tools") or [])][:MAX_TOOLS]
     sev = str(payload.get("severity") or "medium").lower()

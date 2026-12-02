@@ -41,6 +41,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -82,21 +83,21 @@ _SMALL_ORDER_HEX = {
 }
 
 
+def _key_identity(pub_b64: str) -> str:
+    """Compare signers and count votes by the public key's bytes across supported Base64 encodings."""
+    if not isinstance(pub_b64, str) or not pub_b64:
+        return ""
+    try:
+        raw = base64.b64decode(pub_b64 + "=" * (-len(pub_b64) % 4), altchars=b"-_", validate=True)
+    except ValueError:
+        return ""
+    if len(raw) != 32 or raw.hex() in _SMALL_ORDER_HEX:
+        return ""
+    return base64.b64encode(raw).decode("ascii")
+
+
 def is_valid_ed25519_pubkey(pub_b64: str) -> bool:
-    """True iff the base64 key decodes to a canonical 32-byte, non-small-order Ed25519 point."""
-    if not pub_b64:
-        return False
-    raw = None
-    for decoder in (lambda s: base64.b64decode(s, validate=True),
-                    lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))):
-        try:
-            raw = decoder(pub_b64)
-            break
-        except (ValueError, base64.binascii.Error):  # type: ignore[attr-defined]
-            continue
-    if raw is None or len(raw) != 32:
-        return False
-    return raw.hex() not in _SMALL_ORDER_HEX
+    return bool(_key_identity(pub_b64))
 
 
 # Infra components MOMUS must never AUTO-pay a bounty against — a bug in the auditor, the treasury,
@@ -261,19 +262,20 @@ class BountyLedger:
             # caught the moment the vault could actually run out. When funds arrive the claim is
             # payable again, and the resulting PAID entry is what blocks every later duplicate.
             if rec.get("kind") == "claim" and rec.get("scanner"):
+                scanner = _key_identity(rec["scanner"]) or rec["scanner"]
                 try:
                     at = float(rec.get("at") or 0)
                 except (TypeError, ValueError):
                     at = 0.0
-                if at > self._last_claim_ts.get(rec["scanner"], 0.0):
-                    self._last_claim_ts[rec["scanner"]] = at
-                    self._last_claim_finding[rec["scanner"]] = str(rec.get("finding_id") or "")
+                if at > self._last_claim_ts.get(scanner, 0.0):
+                    self._last_claim_ts[scanner] = at
+                    self._last_claim_finding[scanner] = str(rec.get("finding_id") or "")
             if rec.get("kind") == "decision" and rec.get("state") == PayoutState.PAID.value:
                 dk = rec.get("dedup_key")
                 if dk:
                     self._paid_dedup.add(dk)
                 day = (rec.get("authorized_at") or "")[:10]
-                scanner = rec.get("scanner", "")
+                scanner = _key_identity(rec.get("scanner", "")) or rec.get("scanner", "")
                 if day and scanner:
                     self._daily[f"{scanner}|{day}"] = self._daily.get(f"{scanner}|{day}", 0.0) + float(rec.get("amount_usd", 0))
 
@@ -353,18 +355,19 @@ class PayoutGate:
         # Distinct did:keys prove distinct keys, not distinct parties (adversarial review H1) —
         # so a high/critical payout additionally requires at least one confirmation from a
         # registered EXTERNAL verifier, an operator-custody assumption made explicit and gated.
-        self._external = {k for k in (external_verifiers or set()) if is_valid_ed25519_pubkey(k)}
+        self._external = {identity for k in (external_verifiers or set()) if (identity := _key_identity(k))}
 
     @classmethod
     def external_verifiers_from_env(cls) -> set[str]:
         raw = os.environ.get("MOMUS_EXTERNAL_VERIFIERS", "")
         return {k.strip() for k in raw.split(",") if k.strip()}
 
-    def _distinct_confirming(self, finding: Finding, verdicts: list[Verdict]) -> tuple[list[str], list[str]]:
-        """Return (distinct_confirming_verifier_pubkeys, reasons_for_rejections).
+    def _distinct_verifiers(self, finding: Finding, verdicts: list[Verdict], *,
+                            vote: str = "confirmed", min_score: float | None = 0.5) -> tuple[list[str], list[str]]:
+        """Return the independent signers of one vote and any reasons for rejection.
 
         A verdict counts toward quorum only if ALL hold:
-          * verdict == "confirmed" with score high enough,
+          * the verdict matches the requested vote and any score threshold,
           * its signature verifies under its verifier_pubkey,
           * it binds to THIS finding's digest (no transplant),
           * the verifier key is NOT the scanner key and NOT the treasury key (independence),
@@ -372,14 +375,14 @@ class PayoutGate:
         """
         reasons: list[str] = []
         digest = finding_digest(finding)
-        scanner = finding.scanner_pubkey or self._keys.scanner_pubkey
+        scanner = _key_identity(finding.scanner_pubkey or self._keys.scanner_pubkey)
         treasury = self._keys.treasury_pubkey
         seen: set[str] = set()
         distinct: list[str] = []
         for v in verdicts:
             if v.finding_id != finding.finding_id:
                 continue
-            if v.verdict != "confirmed":
+            if v.verdict != vote:
                 continue
             if v.finding_digest != digest:
                 reasons.append(f"verdict {v.verifier_id}: digest mismatch (stale/transplanted) — ignored")
@@ -401,28 +404,29 @@ class PayoutGate:
                     f"{v.subject_target!r}/{v.subject_probe!r} but the finding is about "
                     f"{finding.target!r}/{finding.probe!r} — ignored")
                 continue
-            if v.score < 0.5:
-                reasons.append(f"verdict {v.verifier_id}: score {v.score} below 0.5 — ignored")
+            if min_score is not None and (not isinstance(v.score, (int, float)) or not min_score <= v.score <= 1):
+                reasons.append(f"verdict {v.verifier_id}: score outside the accepted range — ignored")
                 continue
             if not v.verifier_pubkey:
                 reasons.append(f"verdict {v.verifier_id}: unsigned — ignored")
                 continue
-            if not is_valid_ed25519_pubkey(v.verifier_pubkey):
+            verifier = _key_identity(v.verifier_pubkey)
+            if not verifier:
                 reasons.append(f"verdict {v.verifier_id}: malformed/small-order verifier key — ignored")
                 continue
-            if not verify_document_signature(v.canonical(), v.signature, v.verifier_pubkey):
+            if not verify_document_signature(v.canonical(), v.signature, verifier):
                 reasons.append(f"verdict {v.verifier_id}: bad signature — ignored")
                 continue
-            if v.verifier_pubkey == scanner:
+            if verifier == scanner:
                 reasons.append("verdict rejected: verifier key == scanner key (self-verification)")
                 continue
-            if treasury and v.verifier_pubkey == treasury:
+            if treasury and verifier == treasury:
                 reasons.append("verdict rejected: verifier key == treasury key (self-dealing)")
                 continue
-            if v.verifier_pubkey in seen:
+            if verifier in seen:
                 continue  # one key, one vote
-            seen.add(v.verifier_pubkey)
-            distinct.append(v.verifier_pubkey)
+            seen.add(verifier)
+            distinct.append(verifier)
         return distinct, reasons
 
     def authorize(self, finding: Finding, verdicts: list[Verdict], *,
@@ -436,7 +440,7 @@ class PayoutGate:
         a vault, a genuine double debit."""
         now = time.time() if now is None else now
         authorized_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
-        scanner = finding.scanner_pubkey or self._keys.scanner_pubkey
+        scanner = _key_identity(finding.scanner_pubkey or self._keys.scanner_pubkey)
         terms = terms_for(finding.severity)
         # ALWAYS recompute the dedup identity from the finding's content. Taking the declared
         # `dedup_key` off the document let the claimant choose its own dedup identity: the scanner
@@ -473,7 +477,7 @@ class PayoutGate:
             return self._finalize(decision, scanner, sign=True, record=record, authenticated=authenticated)
 
         # 1. Finding must be a real, scanner-signed claim of a payable severity.
-        if not verify_document_signature(finding.canonical(), finding.signature, scanner):
+        if not scanner or not verify_document_signature(finding.canonical(), finding.signature, scanner):
             decision.reasons.append("finding signature invalid — refused")
             return self._finalize(decision, scanner, sign=True, record=record, authenticated=authenticated)
         authenticated = True
@@ -498,7 +502,7 @@ class PayoutGate:
             return self._finalize(decision, scanner, sign=True, record=record, authenticated=authenticated)
 
         # 3. Independent confirming quorum from DISTINCT verifier keys.
-        distinct, vreasons = self._distinct_confirming(finding, verdicts)
+        distinct, vreasons = self._distinct_verifiers(finding, verdicts)
         decision.reasons.extend(vreasons)
         decision.distinct_verifiers = distinct
         if len(distinct) < terms.quorum:
@@ -533,7 +537,7 @@ class PayoutGate:
 
         # 4. Anti-griefing deposit must be posted, proportional to the bounty.
         required_deposit = round(terms.bounty_usd * terms.deposit_ratio, 6)
-        if deposit_posted_usd + 1e-9 < required_deposit:
+        if not math.isfinite(deposit_posted_usd) or deposit_posted_usd + 1e-9 < required_deposit:
             decision.reasons.append(
                 f"claim deposit ${deposit_posted_usd} below required ${required_deposit} "
                 f"({int(terms.deposit_ratio * 100)}% of bounty) — refused"
@@ -698,21 +702,16 @@ class PayoutGate:
         it 5% at a time would make spamming near-free. A claim that confirms, or that is genuinely
         inconclusive because the target was unreachable, refunds. This keeps the honest-but-
         unreproducible report cheap while making a *refuted* (i.e. wrong) claim actually cost."""
-        refuting = 0
-        confirming = 0
-        digest = finding_digest(finding)
-        scanner = finding.scanner_pubkey or self._keys.scanner_pubkey
-        for v in verdicts:
-            if v.finding_id != finding.finding_id or v.finding_digest != digest:
-                continue
-            if not is_valid_ed25519_pubkey(v.verifier_pubkey) or v.verifier_pubkey == scanner:
-                continue
-            if not verify_document_signature(v.canonical(), v.signature, v.verifier_pubkey):
-                continue
-            if v.verdict == "refuted":
-                refuting += 1
-            elif v.verdict == "confirmed":
-                confirming += 1
+        scanner = _key_identity(finding.scanner_pubkey or self._keys.scanner_pubkey)
+        if not scanner or not verify_document_signature(finding.canonical(), finding.signature, scanner):
+            return {"ruling": "refused", "forfeited_usd": 0.0, "refunded_usd": 0.0,
+                    "reason": "finding signature invalid"}
+        if not math.isfinite(deposit_posted_usd) or deposit_posted_usd < 0:
+            return {"ruling": "refused", "forfeited_usd": 0.0, "refunded_usd": 0.0,
+                    "reason": "invalid deposit amount"}
+        refuters, _ = self._distinct_verifiers(finding, verdicts, vote="refuted", min_score=None)
+        confirmers, _ = self._distinct_verifiers(finding, verdicts, vote="confirmed", min_score=None)
+        refuting, confirming = len(refuters), len(confirmers)
         if refuting > confirming and refuting >= 1:
             self._ledger.append("deposit", {"finding_id": finding.finding_id, "ruling": "forfeit",
                                             "amount_usd": deposit_posted_usd, "refuting": refuting})

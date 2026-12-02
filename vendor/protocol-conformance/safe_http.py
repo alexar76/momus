@@ -232,6 +232,8 @@ def request(url: str, *, method: str = "GET", headers: dict | None = None,
         sock.connect(sockaddr)
         if scheme == "https":
             context = ssl.create_default_context()
+            # Refuse TLS 1.0/1.1 (CodeQL py/insecure-protocol).
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
                 raise SafeHTTPError("TLS verification must remain enabled")
             sock.settimeout(remaining())

@@ -573,8 +573,7 @@ def build_app(runtime: MomusRuntime | None = None) -> FastAPI:
                     body or {}, first_party_targets=tuple(runtime.target_names()))
             except ReportRefused as exc:
                 # Stable refusal codes only — never raw exception text to the caller.
-                code = getattr(exc, "code", None) or type(exc).__name__
-                raise HTTPException(status_code=422, detail=f"report refused: {code}") from None
+                raise HTTPException(status_code=422, detail=f"report refused: {exc.code}") from None
             return runtime.submit_warden_report(suspicion)
 
         @app.post("/skopos/report", response_model=None)

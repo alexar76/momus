@@ -332,6 +332,11 @@ async def test_injection_probe_refusal_is_inconclusive(scanner):
 # ── AUDIT: MOMUS_SELF_ATTACK was dead configuration ────────────────────────────────────────────
 @pytest.mark.asyncio
 async def test_self_attack_off_refuses_sibling_probing(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from momus.engine.scanner import ScanReport
+    from momus.capabilities import _scan_handler
+
     monkeypatch.setenv("MOMUS_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MOMUS_SIGNING_KEY_PATH", str(tmp_path / "k"))
     monkeypatch.setenv("MOMUS_LLM_PROVIDER", "offline")
@@ -340,13 +345,20 @@ async def test_self_attack_off_refuses_sibling_probing(tmp_path, monkeypatch):
     monkeypatch.setenv("MOMUS_TARGET_ORACLES_URL", "http://oracles.local")
     runtime = MomusRuntime(MomusConfig.from_env())
     assert runtime.config.self_attack is False
+    scan = AsyncMock(return_value=ScanReport(
+        scan_id="fixture", started_at="", finished_at="", targets=["self"], findings=[], records=[]))
+    monkeypatch.setattr(runtime.scanner, "scan", scan)
     app = build_app(runtime)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                  base_url="http://momus.local") as c:
         r = await c.post("/scan", json={"target": "oracles"})
-        assert r.status_code == 403 and "MOMUS_SELF_ATTACK=0" in r.json()["detail"]
+        assert r.status_code == 403 and r.json()["detail"] == "self-attack scans are disabled"
+        refusal = await _scan_handler(runtime, external=True)({"target": "oracles"})
+        assert refusal == {"error": "self_attack_disabled", "detail": "self-attack scans are disabled"}
+        scan.assert_not_awaited()
         # a SELF scan is still allowed — the switch is about probing siblings
         assert (await c.post("/scan", json={"target": "self"})).status_code == 200
+        scan.assert_awaited_once()
 
 
 # ── AUDIT: /health lied about holding the treasury key, and hit DeepSeek on every public request ─

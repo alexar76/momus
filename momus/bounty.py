@@ -18,9 +18,14 @@ from momus.findings import Finding, Verdict
 
 
 class TreasuryClient:
-    def __init__(self, base_url: str | None = None, timeout_s: float = 20.0):
-        self.base_url = (base_url or os.environ.get("MOMUS_TREASURY_URL", "")).strip().rstrip("/")
+    def __init__(self, base_url: str | None = None, timeout_s: float = 20.0, *, client_token: str | None = None):
+        configured_url = os.environ.get("MOMUS_TREASURY_URL", "").strip().rstrip("/")
+        self.base_url = (base_url or configured_url).strip().rstrip("/")
         self._timeout = timeout_s
+        token = client_token
+        if token is None and self.base_url == configured_url:
+            token = os.environ.get("TREASURY_CLIENT_TOKEN", "").strip()
+        self._headers = {"X-Treasury-Client": token} if token else {}
 
     @property
     def configured(self) -> bool:
@@ -40,7 +45,7 @@ class TreasuryClient:
             "deposit_posted_usd": deposit_posted_usd,
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, headers=self._headers) as client:
                 r = await client.post(self.base_url + "/authorize", json=payload)
                 r.raise_for_status()
                 return r.json()
@@ -51,15 +56,15 @@ class TreasuryClient:
     async def adjudicate_deposit(self, finding: Finding, verdicts: list[Verdict], *,
                                 deposit_posted_usd: float = 0.0) -> dict[str, Any]:
         if not self.configured:
-            return {"ruling": "refund", "forfeited_usd": 0.0, "refunded_usd": deposit_posted_usd,
+            return {"ruling": "held", "forfeited_usd": 0.0, "refunded_usd": 0.0,
                     "reason": "no Treasury configured"}
         payload = {"finding": asdict(finding), "verdicts": [asdict(v) for v in verdicts],
                    "deposit_posted_usd": deposit_posted_usd}
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
+            async with httpx.AsyncClient(timeout=self._timeout, headers=self._headers) as client:
                 r = await client.post(self.base_url + "/deposit", json=payload)
                 r.raise_for_status()
                 return r.json()
         except (httpx.HTTPError, ValueError) as exc:
-            return {"ruling": "refund", "forfeited_usd": 0.0, "refunded_usd": deposit_posted_usd,
+            return {"ruling": "held", "forfeited_usd": 0.0, "refunded_usd": 0.0,
                     "reason": f"Treasury unreachable: {type(exc).__name__}"}

@@ -168,6 +168,31 @@ def test_deposit_refund_when_not_refuted(gate, scanner, verifier_a):
     assert rule["ruling"] == "refund"
 
 
+def test_deposit_counts_each_independent_verifier_once(gate, scanner, verifier_a, verifier_b):
+    f = _finding(scanner)
+    refuted = _refute(verifier_a, f)
+    votes = [refuted, refuted, _confirm(verifier_b, f)]
+    assert gate.adjudicate_deposit(f, votes, 25)["ruling"] == "refund"
+    f.title = "updated after signature"
+    refused = gate.adjudicate_deposit(f, votes, 25)
+    assert refused["ruling"] == "refused" and refused["refunded_usd"] == refused["forfeited_usd"] == 0
+
+
+def test_deposit_ignores_a_legacy_vote_without_its_subject(gate, scanner, verifier_a):
+    f = _finding(scanner)
+    v = _refute(verifier_a, f)
+    v.subject_probe = ""
+    verifier_a.sign_verdict(v)
+    assert gate.adjudicate_deposit(f, [v], 25)["ruling"] == "refund"
+
+
+def test_public_key_identity_is_independent_of_base64_format(scanner):
+    from momus.economics import _key_identity
+
+    urlsafe = scanner.pubkey.rstrip("=").replace("+", "-").replace("/", "_")
+    assert _key_identity(urlsafe) == _key_identity(scanner.pubkey) == scanner.pubkey
+
+
 def test_cooldown_blocks_rapid_claims(tmp_path, scanner, verifier_a, verifier_b):
     kr = KeyRing(str(tmp_path / "scanner.key"), str(tmp_path / "treasury.key"))
     led = BountyLedger(str(tmp_path / "l.jsonl"))
@@ -262,7 +287,7 @@ def test_a_verdict_that_examined_a_different_subject_does_not_count(gate, scanne
         # probe against the canary, which always reproduces.
         subject_target="momus-canary", subject_probe="always_fails",
     ))
-    distinct, reasons = gate._distinct_confirming(f, [elsewhere])
+    distinct, reasons = gate._distinct_verifiers(f, [elsewhere])
     assert distinct == [], "a verdict about another target/probe was counted"
     assert any("examined" in r for r in reasons), reasons
 
@@ -274,7 +299,7 @@ def test_a_verdict_that_records_no_subject_does_not_count(gate, scanner, verifie
         f.finding_id, finding_digest(f), "confirmed", "replay", 0.95, "r",
         verifier_a.pubkey[:6],
     ))
-    distinct, reasons = gate._distinct_confirming(f, [silent])
+    distinct, reasons = gate._distinct_verifiers(f, [silent])
     assert distinct == []
     assert any("does not record" in r for r in reasons), reasons
 
@@ -283,7 +308,7 @@ def test_an_honest_verdict_about_this_finding_still_counts(gate, scanner, verifi
     """The bound must not be an outage: the legitimate case has to keep working."""
     f = _finding(scanner)
     honest = _confirm(verifier_a, f)
-    distinct, reasons = gate._distinct_confirming(f, [honest])
+    distinct, reasons = gate._distinct_verifiers(f, [honest])
     assert distinct == [verifier_a.pubkey], reasons
 
 
