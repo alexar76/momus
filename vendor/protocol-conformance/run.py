@@ -459,6 +459,14 @@ def check_live_hub(base: str) -> None:
         sig = raw_sig if isinstance(raw_sig, dict) else {}
         pub = sig.get("public_key") or wk.get("signer_public_key") or ""
         verify = _verifier()
+        if isinstance(raw_sig, str) and raw_sig.strip() and verify and wk.get("signer_public_key"):
+            # The compact form (§7.3.2.1): a bare string over the whole manifest, under the
+            # advertised key. A bare string over the five-field canonical stays a shape error.
+            whole = json.dumps({k: v for k, v in manifest.items() if k != "signature"},
+                               sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            if verify(wk["signer_public_key"], whole, raw_sig.strip()):
+                record(True, "live manifest verifies in the compact form (§7.3.2.1)", "")
+                return
         if shape:
             # A shape error needs no cryptography to see, so it is reported even without it.
             record(False, "live manifest signature is a §7.3.1 object", shape)
