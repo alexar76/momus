@@ -131,6 +131,13 @@ def manifest_canonical(m: dict) -> str:
     )
 
 
+def compact_manifest_canonical(m: dict) -> str:
+    """§7.3.2.1: the whole manifest without `signature`, sorted keys, non-ASCII as itself,
+    compact separators — the canonical `/.well-known/ai-market.json` is signed with."""
+    return json.dumps({k: v for k, v in m.items() if k != "signature"},
+                      sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
 # Fields only the v2 canonical binds. A receipt carrying any of them requires v2.
 RECEIPT_V2_FIELDS = (
     "type", "channel_id", "category", "plugin", "reason", "verify_score",
@@ -263,6 +270,40 @@ def check_positive_vectors(verify) -> None:
                 signed == required, f"{name} — signature version covers its content",
                 f"signed v{signed}, content requires v{required}",
             )
+
+
+def check_compact_manifest_vector(verify) -> None:
+    """manifest-compact-signed.json (§7.3.2.1): a bare string over the WHOLE manifest.
+
+    Three things must hold for the vector to teach the right rule: it verifies over the
+    whole-document canonical under the advertised key; the same bytes do NOT verify over the
+    five-field canonical (that bare string is the negative vector's shape error, a different
+    thing); and a verifier that escapes non-ASCII (ensure_ascii=true) gets other bytes.
+    """
+    name = "manifest-compact-signed.json"
+    path = VECTORS / name
+    if not path.exists():
+        record(False, name, "file missing — run test-vectors/generate_compact.py")
+        return
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    sig = doc.get("signature")
+    if not isinstance(sig, str) or not sig:
+        record(False, name, "signature is not a bare base64 string")
+        return
+    whole = compact_manifest_canonical(doc)
+    ok = verify(TEST_PUBKEY_B64, whole, sig)
+    record(ok, f"{name} — verifies over the whole manifest (§7.3.2.1)",
+           "" if ok else "signature did not verify over the whole-document canonical")
+    five = verify(TEST_PUBKEY_B64, manifest_canonical(doc), sig)
+    record(not five, f"{name} — does not verify over the five-field canonical",
+           "" if not five else "the vector is ambiguous between §7.3.2 and §7.3.2.1")
+    ascii_escaped = json.dumps({k: v for k, v in doc.items() if k != "signature"},
+                               sort_keys=True, separators=(",", ":"))
+    escaped = ascii_escaped != whole and verify(TEST_PUBKEY_B64, ascii_escaped, sig)
+    record(ascii_escaped != whole and not escaped,
+           f"{name} — an ensure_ascii serializer fails it",
+           "" if ascii_escaped != whole and not escaped else
+           "the vector carries no non-ASCII text, so it cannot catch \\uXXXX escaping")
 
 
 def check_negative_vectors(verify) -> None:
@@ -462,9 +503,7 @@ def check_live_hub(base: str) -> None:
         if isinstance(raw_sig, str) and raw_sig.strip() and verify and wk.get("signer_public_key"):
             # The compact form (§7.3.2.1): a bare string over the whole manifest, under the
             # advertised key. A bare string over the five-field canonical stays a shape error.
-            whole = json.dumps({k: v for k, v in manifest.items() if k != "signature"},
-                               sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-            if verify(wk["signer_public_key"], whole, raw_sig.strip()):
+            if verify(wk["signer_public_key"], compact_manifest_canonical(manifest), raw_sig.strip()):
                 record(True, "live manifest verifies in the compact form (§7.3.2.1)", "")
                 return
         if shape:
@@ -497,6 +536,7 @@ def main() -> int:
         return 1
 
     check_positive_vectors(verify)
+    check_compact_manifest_vector(verify)
     check_negative_vectors(verify)
     if args.hub:
         check_live_hub(args.hub)
