@@ -149,6 +149,12 @@ _SEVERITY_MAP = {"critical": "critical", "high": "high", "medium": "medium", "lo
 class PatternRefused(ValueError):
     """A candidate record was refused. The reason is the message; it is logged, never swallowed."""
 
+    @property
+    def reason(self) -> str:
+        """The author-written refusal text, the one string this class is raised with."""
+        first = self.args[0] if self.args else ""
+        return first if isinstance(first, str) and first else type(self).__name__
+
 
 def check_pattern(pattern: str) -> str:
     """Return the pattern if it is safe to publish, else raise PatternRefused.
@@ -288,7 +294,7 @@ class WardenFeed:
         try:
             record = candidate.to_record()
         except PatternRefused as exc:
-            self.refused.append(str(exc))
+            self.refused.append(exc.reason)
             return False
         if any(r["pattern"] == record["pattern"] for r in self.records):
             return False                          # one record per pattern; WARDEN matches, not counts
@@ -299,7 +305,7 @@ class WardenFeed:
         try:
             return self.add(candidate_from_finding(finding, **kw))
         except PatternRefused as exc:
-            self.refused.append(str(exc))
+            self.refused.append(exc.reason)
             return False
 
     @property
