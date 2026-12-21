@@ -779,6 +779,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
     caps = [
         Capability(
             capability_id="momus.scan@v1",
+            representative_queries=["scan my service for vulnerabilities", "security scan of an HTTP API", "red team a federation peer"],
             description="Run a SAFE red-team scan against an ecosystem-internal allowlisted target "
                         "(or MOMUS itself). Read-only conformance/adversarial probes; no destructive "
                         "actions and no fund moves. Free — this is the self-audit / promotion tier.",
@@ -788,6 +789,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.scan.external@v1",
+            representative_queries=["scan an external service for vulnerabilities", "security test of a third-party API", "external red team scan"],
             description="Run a full red-team scan against a customer's PRE-REGISTERED endpoint (B2B). "
                         "Priced flat per scan, NOT per finding, so MOMUS is never paid for finding a "
                         "bug — a confirmed bug earns a separate treasury-released, verifier-gated bounty.",
@@ -797,6 +799,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.selfaudit@v1",
+            representative_queries=["audit MOMUS itself", "self audit of the auditor", "is MOMUS healthy and honest"],
             description="Run MOMUS's own invariant self-audit (key separation, self-verification "
                         "rejection, fail-closed, dedup replay). Free — transparency about the auditor.",
             handler=_selfaudit_handler(runtime),
@@ -805,6 +808,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.findings@v1",
+            representative_queries=["recent security findings from MOMUS", "signed findings registry", "what vulnerabilities did MOMUS find"],
             description="Recent signed findings registry (read-only). Findings for bugs already "
                         "published as `fixed` come through whole and verify offline against the "
                         "scanner key; the rest are redacted under coordinated disclosure (no "
@@ -820,6 +824,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.retest@v1",
+            representative_queries=["retest a fixed vulnerability", "check that a finding is fixed", "rerun a MOMUS probe"],
             description="DEPLOY GATE: re-run a specific finding's exact probe against its (patched) "
                         "target and return a signed fixed / still-vulnerable verdict. A deploy "
                         "pipeline calls this before promoting a container and refuses to ship while "
@@ -835,6 +840,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.intel@v1",
+            representative_queries=["latest attack intelligence from MOMUS", "which attack patterns are trending", "MOMUS threat intel summary"],
             description="MOMUS's self-learning state: distilled threat-intel cards ingested from "
                         "allowlisted public security feeds, and the per-(attack-class, target-kind) "
                         "posteriors MOMUS uses to decide which probes to run first. Read-only.",
@@ -848,6 +854,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
         ),
         Capability(
             capability_id="momus.report@v1",
+            representative_queries=["security report for a target", "MOMUS scan report", "signed audit report of a service"],
             description="The full signed report for one completed scan (all probes, findings, and "
                         "honest negatives).",
             handler=_report_handler(runtime),
