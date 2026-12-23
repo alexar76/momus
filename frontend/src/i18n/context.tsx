@@ -54,8 +54,7 @@ function detectLocale(): Locale {
   }
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored && (LOCALES as readonly string[]).includes(stored)) return stored as Locale;
-  const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
-  return (LOCALES as readonly string[]).includes(lang) ? (lang as Locale) : 'en';
+  return 'en';
 }
 
 type I18nContextValue = {
