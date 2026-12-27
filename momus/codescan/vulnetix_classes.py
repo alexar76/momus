@@ -19,6 +19,8 @@ e35551666), and stays quiet on the fixed shape:
                             Fixed shape: read the header only inside `if peer_is_local_proxy(peer):`-like checks.
   VX-918-UNPINNED-RETURN    a "pin the target" helper that hands back the URL it was given (aimarket-mcp `pin_target`,
                             alien-monitor `_pin_http_target`: HTTPS was never pinned), so the caller connects by name.
+                            Also a helper that pins a good answer and hands the URL back when the lookup fails or an
+                            address is private (a MOMUS-loop fix, 2026-11-18): the check then stops nothing.
   VX-SSH-NO-HOSTKEY         `StrictHostKeyChecking=no` (SKOPOS remediation git push). Fixed: accept-new + known_hosts;
                             kept only for a remote on this host, inside `if ssh_remote_is_local(...)`.
 
@@ -227,10 +229,21 @@ def unchecked_resolvers(tree: ast.AST) -> set[str]:
     return found
 
 
+def looking_up(tree: ast.AST) -> set[str]:
+    """Functions in this file that make a DNS lookup, themselves or through another one of them."""
+    fns = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    found: set[str] = set()
+    for _ in range(3):
+        found |= {fn.name for fn in fns
+                  if any(isinstance(c, ast.Call) and _callee_name(c) in RESOLVERS | found for c in ast.walk(fn))}
+    return found
+
+
 class _Scanner(ast.NodeVisitor):
     def __init__(self, path: str, source: str, honored: set[str] | None = None,
-                 resolvers: set[str] | None = None) -> None:
+                 resolvers: set[str] | None = None, lookups: set[str] | None = None) -> None:
         self.resolvers = RESOLVERS | (resolvers or set())
+        self.lookups = RESOLVERS | (lookups or set())
         self.path, self.lines, self.findings = path, source.splitlines(), []
         self.honored = honored
         self.func: list[str] = []
@@ -253,6 +266,7 @@ class _Scanner(ast.NodeVisitor):
         self._check_open_without_key(node)
         self._check_then_connect(node)
         self._check_unpinned_return(node)
+        self._check_fail_open_pin(node)
         guard = 10 ** 9
         for stmt in node.body:  # `if not trusted(peer): return peer` -> the rest of the function is behind the check
             if isinstance(stmt, ast.If) and not stmt.orelse and stmt.body \
@@ -416,6 +430,13 @@ class _Scanner(ast.NodeVisitor):
                     todo |= parents.get(nm, set())
             return seen | {derived.get(n, n) for n in seen}
 
+        # target = pin(url) ... except: target = url  -> the same request by name under another name
+        fallback = {t.id: next(iter(_ids(a.value)))
+                    for h in ast.walk(fn) if isinstance(h, ast.ExceptHandler)
+                    for a in ast.walk(h) if isinstance(a, ast.Assign) and len(_ids(a.value)) == 1
+                    and isinstance(a.value, (ast.Name, ast.JoinedStr))
+                    for t in a.targets if isinstance(t, ast.Name)}
+
         for call in calls:
             name = _callee_name(call)
             if VALIDATOR.search(name) and name not in HTTP_METHODS and name not in self.resolvers - RESOLVERS \
@@ -429,6 +450,7 @@ class _Scanner(ast.NodeVisitor):
                     used = [arg.id] if isinstance(arg, ast.Name) else [
                         v.value.id for v in getattr(arg, "values", []) if isinstance(v, ast.FormattedValue)
                         and isinstance(v.value, ast.Name)] if isinstance(arg, ast.JoinedStr) else []
+                    used += [fallback[u] for u in used if u in fallback]
                     hit = next((u for u in used if u in checked and checked[u] <= call.lineno), None)
                     if hit:
                         self.add("VX-918-CHECK-THEN-CONNECT", call,
@@ -472,6 +494,37 @@ class _Scanner(ast.NodeVisitor):
                 self.add("VX-918-UNPINNED-RETURN", node,
                          f"{fn.name}() returns {v.id!r} unpinned when the scheme is not plain http, so HTTPS "
                          "connects by name (pin the checked address and send the name as SNI, or refuse)")
+
+    def _check_fail_open_pin(self, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        params = {a.arg for a in fn.args.args + fn.args.kwonlyargs if re.search(r"(?i)url|target|uri", a.arg)}
+        if not params:
+            return
+
+        def first(r: ast.Return) -> ast.AST | None:
+            return r.value.elts[0] if isinstance(r.value, ast.Tuple) and r.value.elts else r.value
+
+        returns = [n for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None]
+        handed_back = {id(r) for r in returns if isinstance(first(r), ast.Name) and first(r).id in params}
+        if not handed_back or all(id(r) in handed_back or isinstance(first(r), ast.Constant) for r in returns):
+            return  # it never returns another target, so it is a check, not a pin
+        origin, _ = _resolution_flow(fn, self.lookups, set())
+        if not origin:
+            return
+        bad: list[tuple[ast.Return, str]] = []
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Try) and any(isinstance(c, ast.Call) and _callee_name(c) in self.lookups
+                                              for st in n.body for c in ast.walk(st)):
+                bad += [(r, "the lookup fails") for h in n.handlers for r in ast.walk(h) if isinstance(r, ast.Return)]
+            elif isinstance(n, ast.If) and _ids(n.test) & set(origin) and not (
+                    isinstance(n.test, ast.Compare) and all(isinstance(o, ast.Eq) for o in n.test.ops)):
+                # `if str(chosen) == host: return url` is an address given as the host: nothing to pin
+                bad += [(r, "the lookup's answer is refused") for st in n.body for r in ast.walk(st)
+                        if isinstance(r, ast.Return)]
+        for r, when in bad:
+            if id(r) in handed_back:
+                self.add("VX-918-UNPINNED-RETURN", r,
+                         f"{fn.name}() returns {first(r).id!r} as it came when {when}, so the caller connects by name "
+                         "exactly when the address is not known to be good (refuse: raise, or return no target)")
 
 
 
@@ -766,7 +819,7 @@ def scan_python(path: str, source: str, honored: set[str] | None = None) -> list
         tree = ast.parse(source, filename=path)
     except (SyntaxError, ValueError):
         return []
-    s = _Scanner(path, source, honored, unchecked_resolvers(tree))
+    s = _Scanner(path, source, honored, unchecked_resolvers(tree), looking_up(tree))
     s.visit(tree)
     o = _Outside(path, source, honored)
     o.apps = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)

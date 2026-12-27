@@ -86,10 +86,14 @@ Tres intentos, y después una persona. Dos palancas deciden cuánto valen esos i
 | Variable | Por defecto | Qué hace |
 |---|---|---|
 | `AUTOPILOT_CONDUCTOR_URL` | `http://127.0.0.1:9402` | Solo lectura, y solo para responder una pregunta: ¿el tique que enviamos puso en marcha algún trabajo? |
+| `AUTOPILOT_CONDUCTOR_TOKEN` | sin definir | El token de solo lectura del director (su `SKOPOS_READER_TOKEN`). Sin él, un director que tenga algún token responde 403, no se reembolsa nada y el autopiloto registra un error. |
 | `AUTOPILOT_RECONCILE_WINDOW_S` | `600` | Cuánto tiempo tiene un despacho para aparecer como trabajo antes de darlo por absorbido y reembolsarlo. |
 | `AUTOPILOT_STALE_AFTER_S` | `2 ×` el intervalo de escaneo | Más viejo que esto sin reproducirse, y un hallazgo no es un defecto vivo. `0` desactiva la comprobación. |
+| `AUTOPILOT_MAX_PRACTICE_PER_DAY` | `3` | Tiques al día para los objetivos de práctica rotos a propósito (`canary`, `praxis`), en conjunto. No cuentan para `AUTOPILOT_MAX_PER_DAY`, y los hallazgos reales no cuentan aquí. Desde el 2026-12-27 el canario se escanea, pero nunca se envía a reparar, así que en la práctica es el límite de praxis. |
+| `AUTOPILOT_PARKED_RETRY_S` | `86400` | Cuántos segundos esperar antes de volver a preguntar por un trabajo que solo puede mover una persona: una rama verificada pendiente de revisión, un componente sin ámbito de parches, un presupuesto de modelo agotado. |
 | `SKOPOS_GATE_RETRIES` / `SKOPOS_GATE_RETRY_DELAY_S` | `6` / `5` | Medio minuto de margen de arranque para un candidato que el agente ya ha informado como en marcha. |
 | `AIFACTORY_REMEDIATION_ESCALATION_MODEL` | sin definir | El modelo a usar del intento 2 en adelante. En qué modelo gastar es decisión del operador. |
+| `AIFACTORY_REMEDIATION_PRACTICE_CAP_USD` | `1.00` | Lo que esos objetivos pueden gastar en modelos en un mes natural (UTC), en USD. Las reparaciones reales tienen su propia cuenta; a ambas se les aplica también `AIFACTORY_MAX_PIPELINE_COST_USD`, ahora por mes. |
 
 ## La lección que vale la pena conservar
 

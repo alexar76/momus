@@ -79,10 +79,14 @@
 | 变量 | 默认 | 作用 |
 |---|---|---|
 | `AUTOPILOT_CONDUCTOR_URL` | `http://127.0.0.1:9402` | 只读，而且只用来回答一个问题：我们发出去的那张工单，有没有让任何工作真的开始？ |
+| `AUTOPILOT_CONDUCTOR_TOKEN` | 未设置 | 指挥者的只读令牌（即它的 `SKOPOS_READER_TOKEN`）。没有它，只要指挥者配置了任何令牌就会回答 403：不会有任何退还，自动驾驶会记录一条错误。 |
 | `AUTOPILOT_RECONCILE_WINDOW_S` | `600` | 一次派发要在多长时间内表现为真实的工作，超出则判定为被吞掉并退还。 |
 | `AUTOPILOT_STALE_AFTER_S` | 扫描间隔的 `2 ×` | 超过这个时长仍未复现，该发现就不是一个活着的缺陷。`0` 关闭这项检查。 |
+| `AUTOPILOT_MAX_PRACTICE_PER_DAY` | `3` | 故意损坏的练习目标（`canary`、`praxis`）每天合计可得的工单数。它们不占用 `AUTOPILOT_MAX_PER_DAY`，真实发现也不占用这里的名额。自 2026-12-27 起，canary 只扫描，不再派发修复，因此这实际上是 praxis 的上限。 |
+| `AUTOPILOT_PARKED_RETRY_S` | `86400` | 对于只有人才能推动的任务，隔多少秒再问一次：已验证的分支在等评审、组件没有补丁范围、模型预算已用完。 |
 | `SKOPOS_GATE_RETRIES` / `SKOPOS_GATE_RETRY_DELAY_S` | `6` / `5` | 给一个智能体已经回报为运行中的候选实例留半分钟的启动余量。 |
 | `AIFACTORY_REMEDIATION_ESCALATION_MODEL` | 未设置 | 从第 2 次尝试起使用的模型。把钱花在哪个模型上，是运维的决定。 |
+| `AIFACTORY_REMEDIATION_PRACTICE_CAP_USD` | `1.00` | 这些练习目标每个自然月（UTC）可在模型上花费的金额，单位美元。真实修复有自己的账户；两者同时受 `AIFACTORY_MAX_PIPELINE_COST_USD` 约束，现在按月计算。 |
 
 ## 值得留下的那条教训
 

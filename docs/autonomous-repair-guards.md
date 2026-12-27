@@ -84,10 +84,14 @@ Three attempts, and then a human. Two levers decide what those attempts are wort
 | Variable | Default | What it does |
 |---|---|---|
 | `AUTOPILOT_CONDUCTOR_URL` | `http://127.0.0.1:9402` | Read-only, and only to answer one question: did the ticket we sent start any work? |
+| `AUTOPILOT_CONDUCTOR_TOKEN` | unset | The conductor's read-only token (its `SKOPOS_READER_TOKEN`). Without it a conductor that has any token answers 403, nothing is refunded, and the autopilot logs an error. |
 | `AUTOPILOT_RECONCILE_WINDOW_S` | `600` | How long a dispatch has to show up as work before it is called absorbed and refunded. |
 | `AUTOPILOT_STALE_AFTER_S` | `2 ×` the scan interval | Older than this without reproducing, and a finding is not a live defect. `0` disables the check. |
+| `AUTOPILOT_MAX_PRACTICE_PER_DAY` | `3` | Tickets a day for the fixtures that are broken on purpose (`canary`, `praxis`), together. They do not count against `AUTOPILOT_MAX_PER_DAY`, and real findings do not count here. Since 2026-12-27 the canary is scanned but never sent for repair, so in practice this is praxis's cap. |
+| `AUTOPILOT_PARKED_RETRY_S` | `86400` | How long to wait before asking again about a job only a person can move: a verified branch waiting for review, a component with no patch scope, a spent model budget. |
 | `SKOPOS_GATE_RETRIES` / `SKOPOS_GATE_RETRY_DELAY_S` | `6` / `5` | Half a minute of startup slack for a candidate the agent has already reported as running. |
 | `AIFACTORY_REMEDIATION_ESCALATION_MODEL` | unset | The model to use from attempt 2 onward. Which model to spend on is an operator's decision. |
+| `AIFACTORY_REMEDIATION_PRACTICE_CAP_USD` | `1.00` | What those fixtures may spend on models in a calendar month (UTC), in USD. Real repairs have an account of their own; both are also held to `AIFACTORY_MAX_PIPELINE_COST_USD`, now per month. |
 
 ## The lesson worth keeping
 

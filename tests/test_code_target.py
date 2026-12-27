@@ -167,3 +167,38 @@ async def test_a_mark_already_on_main_still_counts_for_the_branch(repo):
     push_branch(repo, "momus/fix-f8-1", SILENCED + "\n# unrelated edit\n")
     _, results = await run_probe(CodeTarget("aicom-code", repo["url"]).for_candidate("f8", focus))
     assert [r.outcome for r in results] == [Outcome.NO_FINDING]
+
+
+NEW_HELPER_BAD = FIXED + '''
+
+def other_key(request):
+    return request.headers.get("x-forwarded-for")
+'''
+
+
+async def test_a_fix_that_opens_another_finding_in_the_file_is_not_a_fix(repo):
+    """2026-11-18: the finding was gone from its function, and the new helper beside it was wrong."""
+    focus = {"rule": "VX-FWD-HEADER-TRUST", "path": "svc/app.py", "function": "client_key"}
+    push_branch(repo, "momus/fix-mom-7-1", NEW_HELPER_BAD)
+    target = CodeTarget("aicom-code", repo["url"]).for_candidate("mom-7", focus)
+    _, [r] = await run_probe(target)
+    assert r.outcome == Outcome.FINDING and r.title.endswith("in other_key")
+    # the same function already on main is not the branch's doing, nor is a bug main has fixed since
+    git(repo["work"], "checkout", "-q", "main")
+    (repo["work"] / "svc" / "app.py").write_text(FIXED)
+    git(repo["work"], "commit", "-qam", "main moved on")
+    git(repo["work"], "push", "-q", str(repo["bare"]), "main:main")
+    push_branch(repo, "momus/fix-mom-8-1", FIXED + "\nx = 1\n")
+    _, [r] = await run_probe(CodeTarget("aicom-code", repo["url"]).for_candidate("mom-8", focus))
+    assert r.outcome == Outcome.NO_FINDING
+
+
+async def test_a_refused_code_fix_says_what_was_seen(repo, tmp_path):
+    from momus.engine.remediation import Retester
+    from momus.findings import FindingSigner
+    focus = {"rule": "VX-FWD-HEADER-TRUST", "path": "svc/app.py", "function": "client_key"}
+    push_branch(repo, "momus/fix-mom-9-1", NEW_HELPER_BAD)
+    verdict = await Retester(FindingSigner(str(tmp_path / "verifier.key"))).retest(
+        CodeTarget("aicom-code", repo["url"]).for_candidate("mom-9", focus), "code.vulnetix_classes", "mom-9",
+        gated="candidate")
+    assert not verdict.fixed and "VX-FWD-HEADER-TRUST in other_key" in verdict.detail and len(verdict.detail) < 1000

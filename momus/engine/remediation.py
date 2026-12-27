@@ -199,8 +199,13 @@ class Retester:
                                              "inconclusive", "target unreachable — cannot gate the deploy",
                                              gated=gated))
             if still:
+                # For source, say what was seen: the next fix attempt is told this text, and "still reproduces"
+                # alone gave it nothing to act on.
+                seen = "; ".join(f"{r.title} — {r.detail.split(chr(10))[0]}" for r in results
+                                 if r.outcome == Outcome.FINDING) if target.kind == "code" else ""
                 return self._sign(FixVerdict(finding_id, target.name, probe_id, False, "finding",
-                                             "finding STILL reproduces — deploy must be blocked",
+                                             "finding STILL reproduces — deploy must be blocked"
+                                             + (f": {seen[:900]}" if seen else ""),
                                              gated=gated))
             return self._sign(FixVerdict(finding_id, target.name, probe_id, True, "no_finding",
                                          "finding no longer reproduces — fix verified, deploy may proceed",

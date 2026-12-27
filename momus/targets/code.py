@@ -178,6 +178,20 @@ class CodeTarget(Target):
         self._cache[sha] = found
         return found
 
+    def added_by_candidate(self, sha: str, found: list[vx.Finding]) -> list[vx.Finding]:
+        """Findings of the focused file that the fix branch brought in. A branch that clears its own finding and
+        opens another one in a new helper is not a fix (2026-11-18: the helper returned the unchecked URL)."""
+        if not self.base_ref or not self.focus:
+            return []
+        path = self.focus["path"]
+        try:   # what the branch started from, not today's main: a bug fixed since is not the branch's doing
+            base = self._git("merge-base", self.base_ref, sha).strip()
+            source = self._git("show", f"{base}:{path}", binary=True).decode("utf-8", "replace")
+        except subprocess.CalledProcessError:
+            return []
+        known = {(x.rule, x.function) for x in vx.scan_file(path, source)}
+        return [x for x in found if (x.rule, x.function) not in known]
+
     async def discover(self, ctx: ProbeContext) -> dict[str, Any]:
         _ = ctx
         try:
@@ -215,7 +229,14 @@ class VulnetixClassProbe(ProbeStrategy):
                                 f"{type(exc).__name__}: {exc}"[:300])]
         if target.focus:
             f = target.focus
-            found = [x for x in found if x.rule == f["rule"] and x.path == f["path"] and x.function == f["function"]]
+            try:
+                added = await asyncio.to_thread(target.added_by_candidate, sha, found)
+            except (OSError, subprocess.SubprocessError) as exc:
+                return [ProbeResult(self.probe_id, self.category, Outcome.INCONCLUSIVE, Severity.INFO,
+                                    f"{target.name}: target unreachable — could not compare {sha[:12]} with its base",
+                                    f"{type(exc).__name__}: {exc}"[:300])]
+            found = [x for x in found if x.rule == f["rule"] and x.path == f["path"] and x.function == f["function"]
+                     ] + [x for x in added if (x.rule, x.function) != (f["rule"], f["function"])]
         results = [self._result(target, sha, x) for x in found]
         # One result per (rule, file, function): two lines of one function are one defect for a fixer.
         unique = {r.title: r for r in results}

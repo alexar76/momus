@@ -88,10 +88,14 @@ Trois tentatives, puis un humain. Deux leviers décident de ce que valent ces te
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `AUTOPILOT_CONDUCTOR_URL` | `http://127.0.0.1:9402` | En lecture seule, et seulement pour répondre à une question : le ticket que nous avons envoyé a-t-il démarré un travail ? |
+| `AUTOPILOT_CONDUCTOR_TOKEN` | non défini | Le jeton en lecture seule du chef d'orchestre (son `SKOPOS_READER_TOKEN`). Sans lui, un chef d'orchestre doté d'un jeton quelconque répond 403, rien n'est remboursé et l'autopilote consigne une erreur. |
 | `AUTOPILOT_RECONCILE_WINDOW_S` | `600` | Combien de temps un dispatch a pour apparaître sous forme de travail avant d'être déclaré absorbé et remboursé. |
 | `AUTOPILOT_STALE_AFTER_S` | `2 ×` l'intervalle de scan | Plus vieux que cela sans se reproduire, et un constat n'est pas un défaut vivant. `0` désactive le contrôle. |
+| `AUTOPILOT_MAX_PRACTICE_PER_DAY` | `3` | Tickets par jour pour les cibles d'exercice cassées volontairement (`canary`, `praxis`), ensemble. Ils ne comptent pas dans `AUTOPILOT_MAX_PER_DAY`, et les vrais constats ne comptent pas ici. Depuis le 2026-12-27, le canari est scanné mais jamais envoyé en réparation : en pratique, c'est donc la limite de praxis. |
+| `AUTOPILOT_PARKED_RETRY_S` | `86400` | Délai en secondes avant de redemander un travail que seule une personne peut débloquer : une branche vérifiée en attente de revue, un composant sans périmètre de correctif, un budget de modèle épuisé. |
 | `SKOPOS_GATE_RETRIES` / `SKOPOS_GATE_RETRY_DELAY_S` | `6` / `5` | Une demi-minute de marge de démarrage pour un candidat que l'agent a déjà annoncé comme en marche. |
 | `AIFACTORY_REMEDIATION_ESCALATION_MODEL` | non définie | Le modèle à utiliser à partir de la tentative 2. Sur quel modèle dépenser est une décision d'opérateur. |
+| `AIFACTORY_REMEDIATION_PRACTICE_CAP_USD` | `1.00` | Ce que ces cibles peuvent dépenser en modèles par mois civil (UTC), en USD. Les vraies réparations ont leur propre compte ; `AIFACTORY_MAX_PIPELINE_COST_USD` s'applique aussi aux deux, désormais par mois. |
 
 ## La leçon à retenir
 
