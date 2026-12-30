@@ -3,17 +3,17 @@
 <!-- aicom-readme-badges -->
 <p align="center">
   <a href="https://github.com/alexar76/momus/actions/workflows/ci.yml"><img src="https://github.com/alexar76/momus/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://momus.modelmarket.dev/"><img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/live.svg" alt="Live panel" /></a>
-  <a href="https://alexar76.github.io/momus/"><img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/landing.svg" alt="Landing" /></a>
-  <a href="https://pypi.org/project/aimarket-momus/"><img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/pypi.svg" alt="PyPI" /></a>
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/tests.svg" alt="171 tests passed" />
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/python.svg" alt="Python >=3.11" />
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/docker.svg" alt="Docker ready" />
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/deepseek.svg" alt="DeepSeek default" />
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/signed.svg" alt="Ed25519-signed findings" />
-  <img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/a2a.svg" alt="A2A peer" />
-  <a href="https://github.com/alexar76/treasury"><img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/treasury.svg" alt="Separate payer key" /></a>
-  <a href="https://github.com/alexar76/momus/blob/main/LICENSE"><img src="https://raw.githubusercontent.com/alexar76/momus/refs/heads/main/docs/badges/license.svg" alt="License: MIT" /></a>
+  <a href="https://momus.modelmarket.dev/"><img src="docs/badges/live.svg" alt="Live panel" /></a>
+  <a href="https://alexar76.github.io/momus/"><img src="docs/badges/landing.svg" alt="Landing" /></a>
+  <a href="https://pypi.org/project/aimarket-momus/"><img src="docs/badges/pypi.svg" alt="PyPI" /></a>
+  <img src="docs/badges/tests.svg" alt="393 tests passed" />
+  <img src="docs/badges/python.svg" alt="Python >=3.11" />
+  <img src="docs/badges/docker.svg" alt="Docker ready" />
+  <img src="docs/badges/deepseek.svg" alt="DeepSeek default" />
+  <img src="docs/badges/signed.svg" alt="Ed25519-signed findings" />
+  <img src="docs/badges/a2a.svg" alt="A2A peer" />
+  <a href="https://github.com/alexar76/treasury"><img src="docs/badges/treasury.svg" alt="Separate payer key" /></a>
+  <a href="https://github.com/alexar76/momus/blob/main/LICENSE"><img src="docs/badges/license.svg" alt="License: MIT" /></a>
 </p>
 <!-- /aicom-readme-badges -->
 
