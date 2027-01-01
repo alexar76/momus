@@ -138,3 +138,10 @@ environ) :
 
 Le dossier complet du déploiement, les images et le retour arrière se trouvent dans le monodépôt :
 `artifacts/momus-code-target-rollout-2026-11-16/README.md`.
+
+## 2027-01-01 : un nom n'est pas un contrôle
+
+Une condition dont les noms contiennent proxy ou trusted suffisait à `VX-FWD-HEADER-TRUST` ;
+`behind_trusted_proxy = trust_forwarded` la faisait donc taire. La condition doit maintenant comparer l'adresse, la
+passer à une fonction qui la juge, ou utiliser une variable issue de ce résultat. Une plage de confiance trop large
+reste invisible pour la règle : il faut un test par requêtes.

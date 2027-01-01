@@ -131,3 +131,10 @@ on admin-vps from about 07:00Z):
 
 The full rollout record, images and rollback are in the monorepo at
 `artifacts/momus-code-target-rollout-2026-11-16/README.md`.
+
+## 2027-01-01: a name is not a check
+
+`VX-FWD-HEADER-TRUST` was satisfied by any condition whose names mention a proxy or trust, so
+`behind_trusted_proxy = trust_forwarded` silenced it. Now the condition has to compare the address, pass it to a
+function that judges it, or use a variable assigned from one of these. A trusted range that is too wide is still
+invisible to the rule: that takes a request test.

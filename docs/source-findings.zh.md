@@ -94,3 +94,9 @@ sequenceDiagram
 4. 修复器的提示词里现在带有该规则的指南：哪里错了、怎么修、绝不能怎么做，以及本仓库里已经修好的函数（aimarket-mcp 的 `pin_target`、ATLAS 的 `_delivery_target`）。推送之前，修复器会用该发现的规则检查自己的改写。这能否提高"7 个中修好 2 个"的结果，要看接下来的工单，结果会记录在本页。
 
 完整的上线记录、镜像和回滚方式在单体仓库中：`artifacts/momus-code-target-rollout-2026-11-16/README.md`。
+
+## 2027-01-01：名称不等于检查
+
+以前，只要条件中的名称含有 proxy 或 trusted，`VX-FWD-HEADER-TRUST` 就不再报告，因此
+`behind_trusted_proxy = trust_forwarded` 能让它沉默。现在，条件必须比较地址、把地址交给判断它的函数，或使用由此赋值的变量。
+过宽的可信网段仍然是该规则看不到的问题，需要用请求测试来发现。

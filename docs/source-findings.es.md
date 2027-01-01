@@ -135,3 +135,10 @@ hizo ese mismo día (main 6dbfb7fb3, en admin-vps desde las 07:00Z aproximadamen
 
 El registro completo del despliegue, las imágenes y la reversión están en el monorepositorio:
 `artifacts/momus-code-target-rollout-2026-11-16/README.md`.
+
+## 2027-01-01: un nombre no es una comprobación
+
+A `VX-FWD-HEADER-TRUST` le bastaba una condición con proxy o trusted en los nombres, así que
+`behind_trusted_proxy = trust_forwarded` la silenciaba. Ahora la condición debe comparar la dirección, pasarla a una
+función que la evalúe o usar una variable asignada con ese resultado. La regla sigue sin ver un rango de confianza
+demasiado amplio: para eso hace falta una prueba con peticiones.

@@ -17,6 +17,9 @@ e35551666), and stays quiet on the fixed shape:
   VX-FWD-HEADER-TRUST       the caller's identity taken from X-Real-IP / X-Forwarded-For without first checking that
                             the socket peer is a trusted proxy (oracle_core `client_key`, platon, logos, attested ...).
                             Fixed shape: read the header only inside `if peer_is_local_proxy(peer):`-like checks.
+                            A name is not a check (2027-01-01: `behind_trusted_proxy = trust_forwarded` used to
+                            satisfy the rule): the condition has to compare something with the trusted addresses or
+                            pass it to a function that does, here or in the assignment the variable comes from.
   VX-918-UNPINNED-RETURN    a "pin the target" helper that hands back the URL it was given (aimarket-mcp `pin_target`,
                             alien-monitor `_pin_http_target`: HTTPS was never pinned), so the caller connects by name.
                             Also a helper that pins a good answer and hands the URL back when the lookup fails or an
@@ -239,9 +242,76 @@ def looking_up(tree: ast.AST) -> set[str]:
     return found
 
 
+def _constant(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) or (isinstance(node, ast.UnaryOp) and _constant(node.operand))
+
+
+class _PeerCheck:
+    """Does a condition check the peer, or does it only carry a name that says so?
+
+    A check is a call of a trust-named function with something to judge (`_from_local_proxy(peer)`), a membership or
+    equality test against a trust-named value (`peer in TRUSTED_PROXIES`) or between `ipaddress` objects, a property
+    such as `ip.is_loopback`, or a local variable assigned from one. A flag
+    (`settings.behind_proxy`, a parameter, a renamed setting) is not. `hollow` names the functions of this file that
+    never look at their arguments: calling one of those checks nothing either."""
+
+    def __init__(self, fn: ast.AST | None, hollow: set[str]) -> None:
+        self.hollow, self.assigned = hollow, {}
+        for n in ast.walk(fn) if fn is not None else ():
+            if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                    if isinstance(t, ast.Name):
+                        self.assigned.setdefault(t.id, []).append(n.value)
+
+    def holds(self, e: ast.AST, when: bool = True, seen: frozenset[str] = frozenset()) -> bool:
+        """True when `e` evaluating to `when` means that the peer passed a check."""
+        if isinstance(e, ast.BoolOp):
+            every = isinstance(e.op, ast.Or) == when  # `a or b` is true: either may be why, so both have to check
+            return (all if every else any)(self.holds(v, when, seen) for v in e.values)
+        if isinstance(e, ast.UnaryOp) and isinstance(e.op, ast.Not):
+            return self.holds(e.operand, not when, seen)
+        if isinstance(e, ast.NamedExpr):
+            return self.holds(e.value, when, seen)
+        if isinstance(e, ast.Compare) and len(e.ops) == 1:
+            sides = (e.left, e.comparators[0])
+            return isinstance(e.ops[0], (ast.In, ast.Eq) if when else (ast.NotIn, ast.NotEq)) and not any(
+                _constant(x) for x in sides) and any(TRUST_CHECK.search(m) or m in ("ip_address", "ip_network")
+                                                     for x in sides for m in _names_in(x))
+        if isinstance(e, ast.Attribute):
+            return when and e.attr in ("is_loopback", "is_private", "is_link_local")
+        if isinstance(e, ast.Name) and e.id in self.assigned and e.id not in seen:
+            return all(self.holds(v, when, seen | {e.id}) or (_constant(v) and bool(getattr(v, "value", None)) != when)
+                       for v in self.assigned[e.id]) and not all(_constant(v) for v in self.assigned[e.id])
+        if isinstance(e, ast.Call) and when:
+            name, args = _callee_name(e), [*e.args, *(k.value for k in e.keywords)]
+            if name in ("any", "bool") and len(args) == 1:
+                inner = args[0]
+                if isinstance(inner, (ast.GeneratorExp, ast.ListComp)):  # any(ip in net for net in TRUSTED_NETS)
+                    return self.holds(inner.elt, True, seen) or (isinstance(inner.elt, ast.Compare) and any(
+                        TRUST_CHECK.search(m) for g in inner.generators for m in _names_in(g.iter)))
+                return self.holds(inner, when, seen)
+            return bool(TRUST_CHECK.search(name)) and name not in self.hollow and any(not _constant(a) for a in args)
+        return False
+
+
+def hollow_functions(tree: ast.AST) -> set[str]:
+    """Functions of this file that never read a parameter: `def _from_trusted_proxy(peer): return True`."""
+    out = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            params = {a.arg for a in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]} - {"self", "cls"}
+            used = {n.id for stmt in fn.body for n in ast.walk(stmt) if isinstance(n, ast.Name)}
+            if not params & used:
+                out.add(fn.name)
+    return out
+
+
 class _Scanner(ast.NodeVisitor):
     def __init__(self, path: str, source: str, honored: set[str] | None = None,
-                 resolvers: set[str] | None = None, lookups: set[str] | None = None) -> None:
+                 resolvers: set[str] | None = None, lookups: set[str] | None = None,
+                 hollow: set[str] | None = None) -> None:
+        self.hollow = hollow or set()
+        self.peer = _PeerCheck(None, self.hollow)
         self.resolvers = RESOLVERS | (resolvers or set())
         self.lookups = RESOLVERS | (lookups or set())
         self.path, self.lines, self.findings = path, source.splitlines(), []
@@ -267,29 +337,27 @@ class _Scanner(ast.NodeVisitor):
         self._check_then_connect(node)
         self._check_unpinned_return(node)
         self._check_fail_open_pin(node)
+        outer, self.peer = self.peer, _PeerCheck(node, self.hollow)
         guard = 10 ** 9
         for stmt in node.body:  # `if not trusted(peer): return peer` -> the rest of the function is behind the check
             if isinstance(stmt, ast.If) and not stmt.orelse and stmt.body \
                     and isinstance(stmt.body[-1], (ast.Return, ast.Raise)) \
-                    and any((isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not)
-                             and any(TRUST_CHECK.search(m) for m in _names_in(n.operand)))
-                            or (isinstance(n, ast.Compare) and any(isinstance(o, ast.NotIn) for o in n.ops)
-                                and any(TRUST_CHECK.search(m) for c in n.comparators for m in _names_in(c)))
-                            for n in ast.walk(stmt.test)):
+                    and self.peer.holds(stmt.test, False):
                 guard = stmt.end_lineno or stmt.lineno
                 break
         self.guarded_vars = {n for test in (i.test for i in ast.walk(node) if isinstance(i, (ast.If, ast.IfExp)))
-                             if any(TRUST_CHECK.search(m) for m in _names_in(test))
+                             if self.peer.holds(test)
                              for n in _names_in(test)}
         saved, self.trust = self.trust, []
         self.trusted_after.append(guard)
         self.generic_visit(node)
         self.trusted_after.pop()
         self.trust = saved
+        self.peer = outer
         self.func.pop()
 
     def _trusted(self, node: ast.AST) -> bool:
-        return any(self.trust) or bool(TRUST_CHECK.search(".".join(self.func))) or (
+        return any(self.trust) or (
             bool(self.trusted_after) and getattr(node, "lineno", 0) > self.trusted_after[-1]) or (
             bool(self.assigning) and self.assigning[-1] in self.guarded_vars)
 
@@ -303,10 +371,11 @@ class _Scanner(ast.NodeVisitor):
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
         self.visit(node.test)
-        self.trust.append(any(TRUST_CHECK.search(n) for n in _names_in(node.test)))
+        self.trust.append(self.peer.holds(node.test))
         self.visit(node.body)
-        self.trust.pop()
+        self.trust[-1] = self.peer.holds(node.test, False)
         self.visit(node.orelse)
+        self.trust.pop()
 
     def visit_Expr(self, node: ast.Expr) -> None:
         if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
@@ -328,16 +397,15 @@ class _Scanner(ast.NodeVisitor):
 
     def visit_If(self, node: ast.If) -> None:
         names = _names_in(node.test)
-        checks_peer = any(TRUST_CHECK.search(n) for n in names)
         local_only = any(LOCAL_ONLY.search(n) for n in names)
         self.visit(node.test)
-        self.trust.append(checks_peer)
+        self.trust.append(self.peer.holds(node.test))
         self.local.append(local_only)
         for stmt in node.body:
             self.visit(stmt)
         self.trust.pop()
         self.local.pop()
-        self.trust.append(False)
+        self.trust.append(self.peer.holds(node.test, False))
         self.local.append(False)
         for stmt in node.orelse:
             self.visit(stmt)
@@ -359,9 +427,13 @@ class _Scanner(ast.NodeVisitor):
             isinstance(target, ast.Name) and "header" in target.id.lower()) else None
 
     def visit_Call(self, node: ast.Call) -> None:
-        if any(TRUST_CHECK.search(n) for a in [*node.args, *(k.value for k in node.keywords)] for n in _names_in(a)
-               if not self._fwd_header(a)) or TRUST_CHECK.search(_callee_name(node)):
-            self.trust.append(True)  # e.g. _announced_relay(peer, xff, _TRUSTED_PROXIES): the callee does the check
+        # What the callee can judge besides the header itself: _announced_relay(peer, xff, _TRUSTED_PROXIES)
+        others = [a for a in [*node.args, *(k.value for k in node.keywords)] if not _constant(a)
+                  and not any(self._fwd_header(n) for n in ast.walk(a))]
+        named = any(TRUST_CHECK.search(n) for a in others for n in _names_in(a))
+        if (named and len(others) > 1) or (others and TRUST_CHECK.search(_callee_name(node))
+                                           and _callee_name(node) not in self.hollow):
+            self.trust.append(True)  # the callee does the check
             self.generic_visit(node)
             self.trust.pop()
             return
@@ -819,7 +891,7 @@ def scan_python(path: str, source: str, honored: set[str] | None = None) -> list
         tree = ast.parse(source, filename=path)
     except (SyntaxError, ValueError):
         return []
-    s = _Scanner(path, source, honored, unchecked_resolvers(tree), looking_up(tree))
+    s = _Scanner(path, source, honored, unchecked_resolvers(tree), looking_up(tree), hollow_functions(tree))
     s.visit(tree)
     o = _Outside(path, source, honored)
     o.apps = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
