@@ -740,7 +740,8 @@ def _report_handler(runtime: MomusRuntime):
         scan_id = str(input_data.get("scan_id") or "").strip()
         rd = runtime.scan_report(scan_id)
         if rd is None:
-            return {"error": "unknown_scan", "detail": f"No scan with id {scan_id!r}."}
+            # Raised, not returned: a returned {"error": …} is a served answer, and the buyer paid 0.002 USD for it.
+            raise ValueError(f"unknown_scan: no scan with id {scan_id!r}")
         return rd
     return handler
 
@@ -771,6 +772,8 @@ _SCAN_OUT = {"type": "object", "properties": {
     "scan_id": {"type": "string"}, "counts": {"type": "object"},
     "findings": {"type": "array"}, "records": {"type": "array"},
 }}
+# The report is the one that is sold. A scan can answer {"error": …} instead, a report cannot: an unknown scan raises.
+_REPORT_OUT = {**_SCAN_OUT, "required": ["scan_id", "counts", "findings", "records"]}
 
 
 def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSpec:
@@ -818,7 +821,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
             handler=_findings_handler(runtime),
             product_id=product,
             input_schema={"type": "object", "properties": {"limit": {"type": "integer", "maximum": 200}}},
-            output_schema={"type": "object", "properties": {
+            output_schema={"type": "object", "required": ["count", "findings"], "properties": {
                 "count": {"type": "integer"}, "findings": {"type": "array"}}},
             price_per_call_usd=0.0, p50_latency_ms=10,
         ),
@@ -847,7 +850,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
             handler=_intel_handler(runtime),
             product_id=product,
             input_schema={"type": "object", "properties": {}},
-            output_schema={"type": "object", "properties": {
+            output_schema={"type": "object", "required": ["cards_total", "category_scores", "recent_cards"], "properties": {
                 "cards_total": {"type": "integer"}, "category_scores": {"type": "object"},
                 "recent_cards": {"type": "array"}}},
             price_per_call_usd=0.0, p50_latency_ms=10,
@@ -861,7 +864,7 @@ def build_spec(runtime: MomusRuntime, public_url: str | None = None) -> OracleSp
             product_id=product,
             input_schema={"type": "object", "properties": {"scan_id": {"type": "string"}},
                           "required": ["scan_id"]},
-            output_schema=_SCAN_OUT, price_per_call_usd=0.002, p50_latency_ms=15,
+            output_schema=_REPORT_OUT, price_per_call_usd=0.002, p50_latency_ms=15,
         ),
     ]
     return OracleSpec(
